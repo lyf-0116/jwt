@@ -187,8 +187,10 @@ func authHandler(w http.ResponseWriter, r *http.Request) {
 
 // only accessible with a valid token
 func restrictedHandler(w http.ResponseWriter, r *http.Request) {
-	// Get token from request
-	token, err := request.ParseFromRequest(r, request.OAuth2Extractor, func(token *jwt.Token) (any, error) {
+	// Get token from the Authorization header. A single, explicit source is
+	// used on purpose: accepting a form/argument fallback would let a cross-site
+	// form submit an attacker-controlled token (token fixation).
+	token, err := request.ParseFromRequest(r, request.BearerExtractor{}, func(token *jwt.Token) (any, error) {
 		// since we only use the one private key to sign the tokens,
 		// we also only use its public counter part to verify
 		return verifyKey, nil

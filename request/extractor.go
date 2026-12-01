@@ -34,12 +34,21 @@ func (e HeaderExtractor) ExtractToken(req *http.Request) (string, error) {
 
 // ArgumentExtractor extracts a token from request arguments.  This includes a POSTed form or
 // GET URL arguments.  Argument names are tried in order until there's a match.
-// This extractor calls `ParseMultipartForm` on the request
+// This extractor calls `ParseMultipartForm` on the request, parsing the body up
+// to a fixed size limit. A malformed request body returns an error instead of
+// being silently ignored, so token extraction cannot fall back to URL arguments
+// when the caller sent an invalid form.
 type ArgumentExtractor []string
 
+const argumentExtractorMaxFormMemory int64 = 10e6
+
 func (e ArgumentExtractor) ExtractToken(req *http.Request) (string, error) {
-	// Make sure form is parsed. We are explicitly ignoring errors at this point
-	_ = req.ParseMultipartForm(10e6)
+	// Make sure form is parsed, capped to a fixed memory limit.
+	if err := req.ParseMultipartForm(argumentExtractorMaxFormMemory); err != nil {
+		if !errors.Is(err, http.ErrNotMultipart) {
+			return "", err
+		}
+	}
 
 	// loop over arg names and return the first one that contains data
 	for _, arg := range e {
@@ -51,7 +60,11 @@ func (e ArgumentExtractor) ExtractToken(req *http.Request) (string, error) {
 	return "", ErrNoTokenInRequest
 }
 
-// MultiExtractor tries Extractors in order until one returns a token string or an error occurs
+// MultiExtractor tries Extractors in order until one returns a token string or an error occurs.
+// An extractor that returns an empty token together with ErrNoTokenInRequest is
+// treated as "not applicable" and the chain continues; any other error aborts
+// the chain. In particular, a malformed Authorization header (see
+// ErrBearerTokenEmpty) never falls through to a later, body-based extractor.
 type MultiExtractor []Extractor
 
 func (e MultiExtractor) ExtractToken(req *http.Request) (string, error) {
